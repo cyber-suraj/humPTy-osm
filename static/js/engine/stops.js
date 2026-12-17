@@ -67,6 +67,24 @@ const isSubset = (a, b) => {
     return true
 }
 
+const wordsOf = (name) => name.split(/\s+/).filter(Boolean)
+
+// Whether the words of one name are in another, in the same order, with or
+// without other words between them.
+const wordsInOrder = (name, other) => {
+    const words = wordsOf(other)
+    let at = 0
+    for (const word of wordsOf(name)) {
+        while (at < words.length && words[at] !== word) at++
+        if (at === words.length) return false
+        at++
+    }
+    return true
+}
+
+// Whether the words of one name are all in another, in any order.
+const hasWords = (name, other) => isSubset(wordsOf(name), new Set(wordsOf(other)))
+
 // For each primary element, the element that goes with it (or null).
 const assign = (primary, elements, allowElementReuse) => {
     const none = () => primary.map(() => null)
@@ -132,31 +150,56 @@ export const buildStopCollections = (stops, memberKeys = new Set()) => {
         // expand short-name groups to long-name groups if possible
         if (nameGroups.size > 1) {
             const keys = [...nameGroups.keys()]
-            const expandData = keys.map((key) => [key, extract(key, keys, { scorer: tokenRatio, scoreCutoff: 89 })])
-            const totalScore = (targets) => targets.reduce((sum, t) => sum + t[1], 0)
+            // The match ignores the order of the words, so "Greenpoint Avenue
+            // & Franklin Street" matches "Franklin Street & Greenpoint Avenue
+            // (901308)", a stop round the corner, as well as its own
+            // "Greenpoint Avenue & Franklin Street (308364)"
+            // (https://github.com/watmildon/humPTy-osm/issues/29). A name
+            // expands into at most five names, the best matches; of those
+            // that match equally well, the ones with its words in its order
+            // come first. The order in which names expand goes by the five
+            // best matches as they are.
+            // -> [[key, the names it may expand into, their total score]]
+            const expandData = keys.map((key) => {
+                const matches = extract(key, keys, { scorer: tokenRatio, scoreCutoff: 89, limit: null })
+                const total = matches.slice(0, 5).reduce((sum, t) => sum + t[1], 0)
+                const inOrder = new Set(matches.filter(([other]) => wordsInOrder(key, other)).map(([other]) => other))
+                // stable: otherwise as extract orders them
+                matches.sort((a, b) => b[1] - a[1] || inOrder.has(b[0]) - inOrder.has(a[0]))
+                return [key, matches.slice(0, 5), total]
+            })
             // highest total score first, then the shortest name
-            expandData.sort((a, b) => totalScore(b[1]) - totalScore(a[1]) || Array.from(a[0]).length - Array.from(b[0]).length)
+            expandData.sort((a, b) => b[2] - a[2] || Array.from(a[0]).length - Array.from(b[0]).length)
 
-            for (const [expandKey, targetData] of expandData) {
+            for (const [expandKey, matches] of expandData) {
                 const expandNumbers = extractNumbers(expandKey)
                 const expandGroup = nameGroups.get(expandKey)
                 const expandKinds = new Set(expandGroup.map((s) => s.public_transport))
                 let expanded = false
 
-                for (const [targetKey] of targetData) {
-                    if (targetKey === expandKey) continue
+                const canExpandInto = (targetKey) => {
+                    if (targetKey === expandKey) return false
 
                     // expand non-numeric to numeric, or numeric to numeric when equal
-                    if (!isSubset(expandNumbers, extractNumbers(targetKey))) continue
+                    if (!isSubset(expandNumbers, extractNumbers(targetKey))) return false
 
                     // skip if the target group was expanded itself
                     const targetGroup = nameGroups.get(targetKey)
-                    if (!targetGroup || targetGroup.length === 0) continue
+                    if (!targetGroup || targetGroup.length === 0) return false
 
                     // expand only if the target doesn't share any public_transport types
-                    if (targetGroup.some((s) => expandKinds.has(s.public_transport))) continue
+                    return !targetGroup.some((s) => expandKinds.has(s.public_transport))
+                }
+                // Where it can expand into a name with its words in its
+                // order, it does not expand into one with its words in
+                // another order. Other matches, such as a name spelt a
+                // little differently, are as before.
+                const reordered = (targetKey) => hasWords(expandKey, targetKey) && !wordsInOrder(expandKey, targetKey)
+                const inOrderToo = matches.some(([targetKey]) => canExpandInto(targetKey) && wordsInOrder(expandKey, targetKey))
 
-                    targetGroup.push(...expandGroup)
+                for (const [targetKey] of matches) {
+                    if (!canExpandInto(targetKey) || (inOrderToo && reordered(targetKey))) continue
+                    nameGroups.get(targetKey).push(...expandGroup)
                     expanded = true
                 }
 

@@ -126,3 +126,41 @@ test("unnamed stops are paired one to one, the nearest first, and none is left o
     assert.deepEqual(pairsOf(buildStopCollections(stops)), ["-+node/6", "node/1+node/3", "node/2+-", "node/4+node/5"])
     assert.deepEqual(pairsOf(buildStopCollections([...stops].reverse())), pairsOf(buildStopCollections(stops)))
 })
+
+// metres east and north of a corner
+const nearCorner = (east, north) => [LAT + north / 111_320, LON + east / 75_060]
+
+// https://github.com/watmildon/humPTy-osm/issues/29, relation 16256011: the
+// stops on Franklin Street at Greenpoint Avenue are named "Franklin Street &
+// Greenpoint Avenue", those round the corner on Greenpoint Avenue "Greenpoint
+// Avenue & Franklin Street". The platforms carry a number, the stop positions
+// do not, and the names match whatever the order of their words.
+test("stops named after the same two streets, in the other order, are not paired across the corner", () => {
+    const stop = (id, tags, latLng) => stopFromData({ type: "node", id, lat: latLng[0], lon: latLng[1], tags })
+    const franklin = "Franklin Street & Greenpoint Avenue"
+    const greenpoint = "Greenpoint Avenue & Franklin Street"
+    const stops = [
+        // on Franklin Street, which runs north
+        stop(1, { ...STOP(franklin), ref: "901308" }, nearCorner(6, 25)),
+        stop(2, { ...POSITION, name: franklin }, nearCorner(0, 25)),
+        stop(3, { ...STOP(franklin), ref: "901318" }, nearCorner(-6, -40)),
+        stop(4, { ...POSITION, name: franklin }, nearCorner(0, -40)),
+        // on Greenpoint Avenue, which runs east
+        stop(5, { ...STOP(greenpoint), ref: "308364" }, nearCorner(-30, -8)),
+        stop(6, { ...POSITION, name: greenpoint }, nearCorner(-30, 0)),
+        stop(7, { ...STOP(greenpoint), ref: "308103" }, nearCorner(30, 8)),
+        stop(8, { ...POSITION, name: greenpoint }, nearCorner(30, 0)),
+    ]
+    const pairs = ["node/1+node/2", "node/3+node/4", "node/5+node/6", "node/7+node/8"]
+    assert.deepEqual(pairsOf(buildStopCollections(stops)), pairs)
+    assert.deepEqual(pairsOf(buildStopCollections([...stops].reverse())), pairs)
+})
+
+test("the order of the words still does not matter where no name has them in the same order", () => {
+    const stop = (id, tags, latLng) => stopFromData({ type: "node", id, lat: latLng[0], lon: latLng[1], tags })
+    const stops = [
+        stop(1, { ...STOP("Franklin Street & Greenpoint Avenue"), ref: "901308" }, nearCorner(6, 25)),
+        stop(2, { ...POSITION, name: "Greenpoint Avenue & Franklin Street" }, nearCorner(0, 25)),
+    ]
+    assert.deepEqual(pairsOf(buildStopCollections(stops)), ["node/1+node/2"])
+})
