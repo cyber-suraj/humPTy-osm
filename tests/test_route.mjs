@@ -6,6 +6,7 @@ import { createEngine } from "../static/js/engine/engine.js"
 import { onewayOf } from "../static/js/engine/overpass.js"
 import { buildMembers } from "../static/js/engine/relationBuilder.js"
 import { angleBetweenWays, cannotBeat, searchRoute, selectBest } from "../static/js/engine/route.js"
+import { sortStopsOnPath } from "../static/js/engine/stopsOnPath.js"
 import { relationTurnNodes, withTurnNodes } from "../static/js/engine/turnPoints.js"
 import { parseXml } from "../static/js/engine/xml.js"
 import { calcInput } from "./parity/scenarios.mjs"
@@ -1935,6 +1936,139 @@ test("where traffic keeps to the left, stops are served from the left", async ()
         route.busStops.map((c) => c.platform.name),
         ["North", "South"],
     )
+})
+
+// ---------- which way a stop is next to ----------
+
+// metres east and north of the street's first node
+const metres = (east, north) => [LAT + north / 111_320, LON + east / 75_060]
+const STOP_POSITION = (name) => ({ public_transport: "stop_position", bus: "yes", name })
+
+// https://github.com/watmildon/humPTy-osm/issues/29, relation 2283346: the
+// way into a terminus runs beside the way out of it, and the last stop's
+// platform is between them. It is closer to the line of the way in, but a
+// node of the way out is closer to it than any point measured along the way
+// in. The stop is the last one, served on the way in, not the second, passed
+// on the far side on the way out.
+test("a stop is next to the way closest to its line, not to the points along it", async () => {
+    const { engine, query } = await load({
+        nodes: {
+            1: metres(0, 0),
+            2: metres(30, 0),
+            3: metres(300, 0),
+            4: metres(300, 200),
+            5: metres(260, 1.1),
+            6: metres(15, 1.1),
+            101: metres(100, -6),
+            102: metres(306, 100),
+            103: metres(33, 7.8),
+        },
+        nodeTags: { 6: STOP_POSITION("Terminus"), 101: PLATFORM("Depot"), 102: PLATFORM("Hill"), 103: PLATFORM("Terminus") },
+        ways: {
+            20: { nodes: [1, 2, 3], tags: ROAD }, // out of the terminus, east
+            21: { nodes: [3, 4], tags: ROAD },
+            22: { nodes: [4, 5], tags: ROAD },
+            23: { nodes: [5, 6], tags: { ...ROAD, oneway: "yes" } }, // back in, west, 1 m north of the way out
+        },
+        relations: {
+            1: {
+                tags: ROUTE_TAGS,
+                members: [
+                    ["node", 101, "platform_entry_only"],
+                    ["node", 102, "platform"],
+                    ["node", 6, "stop_exit_only"],
+                    ["node", 103, "platform_exit_only"],
+                    ["way", 20, ""],
+                    ["way", 21, ""],
+                    ["way", 22, ""],
+                    ["way", 23, ""],
+                ],
+            },
+        },
+    })
+    const route = await engine.call("calc_route", calcInput(1, query))
+
+    assert.deepEqual(wayIds(route), ["20", "21", "22", "23"])
+    assert.deepEqual(
+        route.busStops.map((c) => c.platform.name),
+        ["Depot", "Hill", "Terminus"],
+    )
+    assert.deepEqual(messages(route), ["The route is unchanged"])
+})
+
+// Relation 15999105 (Schröcken Tannbergbrücke): the stop position is at a
+// junction the route passes twice, and the platform is closest to the way
+// that comes in first, on the far side of it. It is also beside the street
+// the route drives out and back on, and on the way back it is on the kerb
+// side: the stop is served then.
+test("a stop at a junction the route passes twice is served where it is on the kerb side", async () => {
+    const definition = {
+        nodes: {
+            1: metres(-150, 0),
+            2: metres(-5, 0),
+            3: metres(0, 0), // the junction
+            4: metres(0, 150),
+            5: metres(60, 150),
+            6: metres(60, 250),
+            7: metres(150, 0),
+            101: metres(-5, 3.5),
+            102: metres(65, 200),
+            103: metres(140, -4),
+        },
+        nodeTags: { 3: STOP_POSITION("Corner"), 101: PLATFORM("Corner"), 102: PLATFORM("Loop"), 103: PLATFORM("End") },
+        ways: {
+            30: { nodes: [1, 2, 3], tags: ROAD }, // east into the junction
+            31: { nodes: [3, 4], tags: ROAD }, // north, out and back
+            32: { nodes: [4, 5], tags: ROAD }, // round a loop at the top
+            33: { nodes: [5, 6], tags: ROAD },
+            34: { nodes: [6, 4], tags: ROAD },
+            35: { nodes: [3, 7], tags: ROAD }, // east from the junction
+        },
+        relations: {
+            1: {
+                tags: ROUTE_TAGS,
+                members: [
+                    ["node", 102, "platform_entry_only"],
+                    ["node", 3, "stop"],
+                    ["node", 101, "platform"],
+                    ["node", 103, "platform_exit_only"],
+                    ...[30, 31, 32, 33, 34, 31, 35].map((id) => ["way", id, ""]),
+                ],
+            },
+        },
+    }
+    const { engine, query } = await load(definition)
+    const route = await engine.call("calc_route", calcInput(1, query))
+
+    assert.deepEqual(wayIds(route), ["30", "31", "32", "33", "34", "31", "35"])
+    assert.deepEqual(
+        route.busStops.map((c) => c.platform.name),
+        ["Loop", "Corner", "End"],
+    )
+    assert.deepEqual(messages(route), ["The route is unchanged"])
+})
+
+test("a stop is also next to the ways through its stop position that it is beside, and about as close to", () => {
+    const way = (id, latLngs) => ({ id, latLngs })
+    // west into a junction, north from it, and east from it
+    const west = way("1", [metres(-100, 0), metres(-5, 0), metres(0, 0)])
+    const north = way("2", [metres(0, 0), metres(0, 100)])
+    const east = way("3", [metres(0, 0), metres(100, 0)])
+    const stopAt = (platform, stop = metres(0, 0)) => ({ platform: { id: "p", type: "node", latLng: platform }, stop: { id: "s", type: "node", latLng: stop } })
+    const nextTo = (collection, options = { alongStopPosition: true }) =>
+        sortStopsOnPath([collection], [west, north, east], options).map((entry) => `${entry.neighborId}${entry.also ? " also" : ""}`)
+
+    // closest to the way from the west; beside the way north, 1.5 m farther;
+    // past the end of the way east
+    const corner = stopAt(metres(-5, 3.5))
+    assert.deepEqual(nextTo(corner), ["1", "2 also"])
+    // only the closest way, unless asked
+    assert.deepEqual(nextTo(corner, {}), ["1"])
+    // without a stop position, or with one that is on none of the ways
+    assert.deepEqual(nextTo({ ...corner, stop: null }), ["1"])
+    assert.deepEqual(nextTo(stopAt(metres(-5, 3.5), metres(-50, 20))), ["1"])
+    // more than ALSO_NEXT_TO farther from the way north than from the closest
+    assert.deepEqual(nextTo(stopAt(metres(-12, 3.5))), ["1"])
 })
 
 test("choosing between two paths", () => {

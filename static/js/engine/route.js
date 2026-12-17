@@ -571,8 +571,9 @@ export const stopsOnFirstWay = (found) => new Set(found.visitedStops.filter(([, 
 // search adds to steps the paths it looks at, and sets count.stopped when it
 // gives up. limit: another limit than MAX_SEARCH_STEPS.
 export const searchRoute = (ways, startWayId, endWayId, collections, restrictions = [], count = null) => {
+    // a stop can be next to several ways, and is reached on the first that passes it on the kerb side
     const stopsByWay = new Map()
-    for (const entry of sortStopsOnPath(collections, [...ways.values()])) {
+    for (const entry of sortStopsOnPath(collections, [...ways.values()], { alongStopPosition: true })) {
         const entries = stopsByWay.get(entry.neighborId)
         if (entries) entries.push(entry)
         else stopsByWay.set(entry.neighborId, [entry])
