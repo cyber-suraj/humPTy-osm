@@ -194,10 +194,7 @@ const isStop = (element, routeType) => {
     const named = "name" in tags
     const labelled = named || "ref" in tags
 
-    if (routeType === "bus") {
-        if (publicTransport === "platform") return (isNode && tags.highway === "bus_stop" && named) || (tags.highway === "platform" && labelled)
-        return isNode && publicTransport === "stop_position" && named
-    }
+    if (routeType === "bus") return publicTransport === "platform" || (isNode && publicTransport === "stop_position")
     if (routeType === "tram") {
         if (publicTransport === "platform") return (tags.railway === "platform" && labelled) || ("tram" in tags && named)
         return isNode && publicTransport === "stop_position" && tags.railway === "tram_stop" && named

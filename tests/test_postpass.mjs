@@ -46,7 +46,7 @@ const NODES = {
     104: { lat: 47.6005, lon: -122.3305 },
     200: { lat: 47.6002, lon: -122.3303, tags: { highway: "bus_stop", public_transport: "platform", name: "First Stop" } },
     201: { lat: 47.6003, lon: -122.3304, tags: { public_transport: "stop_position", name: "Second Stop" } },
-    // lost its name since Postpass saw it: no longer shown
+    // without a name: shown all the same (https://github.com/watmildon/humPTy-osm/issues/20)
     202: { lat: 47.6004, lon: -122.3305, tags: { highway: "bus_stop", public_transport: "platform" } },
     203: { lat: 47.6003, lon: -122.3302 },
     204: { lat: 47.6001, lon: -122.3302 },
@@ -145,9 +145,9 @@ test("a query downloads the current objects", async () => {
     assert.deepEqual(result.ways["10"].connectedTo, ["11"])
     assert.equal(result.ways["10"].turn_in_place_end, true)
 
-    // 202 lost its name; 203 gets its name and kind from the stop area; 204's relation is not a stop area now
+    // 202 has no name; 203 gets its name and kind from the stop area; 204's relation is not a stop area now
     const stops = new Map(stopsOf(result).map((stop) => [`${stop.type}/${stop.id}`, stop]))
-    assert.deepEqual([...stops.keys()].sort(), ["node/200", "node/201", "node/203", "way/20"])
+    assert.deepEqual([...stops.keys()].sort(), ["node/200", "node/201", "node/202", "node/203", "way/20"])
     assert.equal(stops.get("node/203").name, "Area Stop")
     assert.equal(stops.get("node/203").public_transport, "platform")
     // a way is placed at the center of its bounding box

@@ -100,6 +100,8 @@ one. They follow these lines:
   turning circles driven out and back, U-turns where the relation or the user says the route
   doubles back, roundtrips that start at one stop and end at another, and tram routes that run
   over light rail track.
+- **More stops.** For a bus route, stops and platforms are loaded with or without a name, and whatever
+  their `highway` tag is. Those tagged only for another kind of transport, such as ferries, are not.
 - **More help while editing.** Routes can be [found on the map](docs/ENGINE.md#finding-routes-in-view),
   changes are kept as a draft in the browser, there is undo and redo, a warning says when
   the map data is old, a stop can be made entry only or exit only, the relation's tags can be

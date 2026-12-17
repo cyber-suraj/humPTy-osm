@@ -1,0 +1,128 @@
+// Which stops and platforms are loaded for a bus route
+// (https://github.com/watmildon/humPTy-osm/issues/20): named or not, and
+// whatever their highway tag, but not those of other kinds of transport. The
+// same from both download sources.
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { createEngine } from "../static/js/engine/engine.js"
+import { Overpass, buildQuery, isBusElement } from "../static/js/engine/overpass.js"
+import { buildStopCollections, stopFromData } from "../static/js/engine/stops.js"
+import { calcInput } from "./parity/scenarios.mjs"
+import { POSTPASS_URL, ROUTE_TAGS, makeWorld } from "./support/world.mjs"
+
+const LAT = 47.605
+const LON = -122.335
+const STEP = 0.0012 // about 90 m east, 130 m north
+const at = (east, north = 0) => [LAT + north * STEP, LON + east * STEP]
+
+const PLATFORM = { public_transport: "platform" }
+const POSITION = { public_transport: "stop_position" }
+const STOP = (name) => ({ highway: "bus_stop", ...PLATFORM, name })
+
+// A street along nodes 1-6, with the relation's stops 101 and 103 at its
+// ends, and between them stops that are not the relation's.
+const street = (nodes, nodeTags, members = []) => ({
+    nodes: { 1: at(0), 2: at(1), 3: at(2), 4: at(3), 5: at(4), 6: at(5), 101: at(0, -0.1), 103: at(5, -0.1), ...nodes },
+    nodeTags: { 101: STOP("First"), 103: STOP("Last"), ...nodeTags },
+    ways: { 10: { nodes: [1, 2, 3, 4, 5, 6], tags: { highway: "residential" } } },
+    relations: {
+        1: { tags: ROUTE_TAGS, members: [["node", 101, "platform_entry_only"], ...members, ["node", 103, "platform_exit_only"], ["way", 10, ""]] },
+    },
+})
+
+const SOURCES = [
+    ["Overpass", {}],
+    ["Postpass", { usePostpass: true, postpassUrl: POSTPASS_URL }],
+]
+
+const load = async (definition, settings = {}) => {
+    const engine = createEngine({ transport: makeWorld(definition).transport })
+    await engine.call("configure", { overpassUrls: ["https://overpass.example/api/interpreter"], ...settings })
+    return { engine, query: await engine.call("query", { relationId: 1 }) }
+}
+const keyOf = (element) => (element ? `${element.type}/${element.id}` : "-")
+const pairsOf = (collections) => collections.map((c) => `${keyOf(c.platform)}+${keyOf(c.stop)}`).sort()
+
+for (const [source, settings] of SOURCES) {
+    test(`${source}: unnamed stops, and platforms without a highway tag, are loaded and can be put on the route`, async () => {
+        const definition = street(
+            { 201: at(1, -0.1), 202: at(2, -0.1), 203: at(3, -0.1), 204: at(4, -0.1) },
+            { 201: { highway: "bus_stop", ...PLATFORM }, 202: { ...PLATFORM, bus: "yes", name: "PTv2" }, 203: { ...PLATFORM, bus: "yes" }, 204: { ...PLATFORM, ferry: "yes" }, 5: POSITION },
+        )
+        const { engine, query } = await load(definition, settings)
+        assert.deepEqual(pairsOf(query.busStops), ["-+node/5", "node/101+-", "node/103+-", "node/201+-", "node/202+-", "node/203+-"])
+
+        const busStops = query.busStops.map((c) => (c.platform?.id === "203" ? { ...c, platform: { ...c.platform, member: true } } : c))
+        const route = await engine.call("calc_route", calcInput(1, { ...query, busStops }))
+        assert.deepEqual(
+            route.members.map((m) => `${m.type}/${m.id}:${m.role}`),
+            ["node/101:platform_entry_only", "node/203:platform", "node/103:platform_exit_only", "way/10:"],
+        )
+    })
+
+    test(`${source}: an unnamed platform of the relation is not given a stop position that the relation does not list`, async () => {
+        const definition = street({ 201: at(2, -0.1) }, { 201: { ...PLATFORM, bus: "yes" }, 3: POSITION }, [["node", 201, "platform"]])
+        const { engine, query } = await load(definition, settings)
+        assert.deepEqual(pairsOf(query.busStops), ["-+node/3", "node/101+-", "node/103+-", "node/201+-"])
+
+        const route = await engine.call("calc_route", calcInput(1, query))
+        assert.ok(
+            route.warnings.some((w) => w.code === "unchanged"),
+            JSON.stringify(route.warnings.map((w) => w.code)),
+        )
+    })
+}
+
+test("both queries of a bus route's stops ask for no name", () => {
+    const bb = { minlat: 47.6, minlon: -122.34, maxlat: 47.61, maxlon: -122.33 }
+    const query = buildQuery([bb], [bb], 60, "bus")
+    assert.ok(query.includes("nwr[public_transport=platform]("))
+    assert.ok(query.includes("node[public_transport=stop_position]("))
+    assert.ok(!query.includes("[name]"))
+})
+
+test("a stop for buses, or for nothing else, is a bus route's", () => {
+    for (const tags of [{}, { bus: "yes" }, { trolleybus: "yes" }, { bus: "yes", tram: "yes" }, { railway: "platform", bus: "yes" }, { highway: "footway" }, { ferry: "no" }])
+        assert.equal(isBusElement(tags), true, JSON.stringify(tags))
+    for (const tags of [{ bus: "no" }, { tram: "yes" }, { train: "yes" }, { subway: "yes" }, { light_rail: "yes" }, { ferry: "yes" }, { railway: "platform" }])
+        assert.equal(isBusElement(tags), false, JSON.stringify(tags))
+})
+
+test("a stop without a name of its own keeps the name of its stop area", async () => {
+    const [lat, lon] = at(0)
+    const node = (id, tags) => ({ type: "node", id, lat, lon, tags })
+    const source = new Overpass(async () => assert.fail("no request is expected"))
+    source._queryRelationHistory = async () => [
+        [
+            [{ type: "way", id: 10, nodes: [1, 2], tags: { highway: "residential" } }],
+            [node(1), { ...node(2), lat: lat + 0.001 }],
+            [],
+            [node(5, POSITION)],
+            [{ type: "relation", id: 50, members: [{ type: "node", ref: 5, role: "stop" }], tags: { public_transport: "stop_area", name: "Area" } }],
+            [],
+            [node(5, POSITION)],
+            [],
+        ],
+        [{ minlat: lat - 0.01, minlon: lon - 0.01, maxlat: lat + 0.01, maxlon: lon + 0.01 }],
+    ]
+    const { stopCollections } = await source._queryRelation(1, null, [{ x: 0, y: 0 }], "bus", async () => [])
+    assert.deepEqual(
+        stopCollections.map((c) => c.stop.name),
+        ["Area"],
+    )
+})
+
+test("unnamed stops are paired one to one, the nearest first, and none is left out", () => {
+    const stop = (id, tags, [lat, lon]) => stopFromData({ type: "node", id, lat, lon, tags })
+    const stops = [
+        stop(1, PLATFORM, at(0, -0.05)),
+        stop(2, PLATFORM, at(0, 0.08)),
+        stop(3, POSITION, at(0)),
+        // in the same cluster, through stop 2, but too far from platform 1
+        stop(4, PLATFORM, at(0.4, 0.08)),
+        stop(5, POSITION, at(0.8, 0.08)),
+        stop(6, POSITION, at(0.9, 0.08)),
+    ]
+    assert.deepEqual(pairsOf(buildStopCollections(stops)), ["-+node/6", "node/1+node/3", "node/2+-", "node/4+node/5"])
+    assert.deepEqual(pairsOf(buildStopCollections([...stops].reverse())), pairsOf(buildStopCollections(stops)))
+})

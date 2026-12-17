@@ -65,14 +65,13 @@ export const buildQuery = (cellBbs, cellBbsExpanded, timeout, routeType) => {
     if (routeType === "bus") {
         restrictions = true
         waysFilter = (bb) => `way[highway][!footway](${bb});`
+        // named or not, and whatever their highway tag
+        // (https://github.com/watmildon/humPTy-osm/issues/20); those of other
+        // kinds of transport are left out on their tags, by isBusElement()
         stopsFilter = (bb) =>
-            `node[highway=bus_stop][public_transport=platform][name](${bb});` +
+            `nwr[public_transport=platform](${bb});` +
             "out tags center qt;" +
-            `nwr[highway=platform][public_transport=platform][name](${bb});` +
-            "out tags center qt;" +
-            `nwr[highway=platform][public_transport=platform][ref](${bb});` +
-            "out tags center qt;" +
-            `node[public_transport=stop_position][name](${bb});` +
+            `node[public_transport=stop_position](${bb});` +
             "out tags center qt;"
     } else if (routeType === "tram") {
         waysFilter = (bb) => `way[railway~"^(${TRAM_TRACK.join("|")})$"](${bb});`
@@ -200,7 +199,12 @@ export const isRoundabout = (tags) => tags.junction === "roundabout"
 
 const isBusExplicit = (tags) => tags.bus === "yes" || tags.trolleybus === "yes"
 
-const isAnyRailRelated = (tags) => "railway" in tags || tags.tram === "yes" || tags.train === "yes" || tags.subway === "yes"
+// The other kinds of transport a stop can be tagged for.
+const OTHER_MODES = ["tram", "train", "subway", "light_rail", "monorail", "funicular", "ferry", "aerialway"]
+
+// A stop or platform that a bus route can use: tagged for buses, or not
+// tagged for anything else.
+export const isBusElement = (tags) => isBusExplicit(tags) || !("railway" in tags || tags.bus === "no" || OTHER_MODES.some((mode) => tags[mode] === "yes"))
 
 const isTramElement = (tags) => tags.tram === "yes" || ("railway" in tags && tags.train !== "yes" && tags.subway !== "yes")
 
@@ -563,9 +567,14 @@ export class Overpass {
             })
         }
 
-        const downloaded = preprocessElements([...stopAreaPlatformElements, ...stopAreaStopPositionElements, ...stopElements])
+        // A stop can be in both downloads, and the last one wins: the stop by
+        // itself, unless it has no name of its own (those are only downloaded
+        // for a bus route). Then it keeps the name its stop area gave it.
+        const inStopArea = new Set([...stopAreaPlatformElements, ...stopAreaStopPositionElements].map((e) => `${e.type}/${e.id}`))
+        const ownStopElements = routeType === "bus" ? stopElements.filter((e) => "name" in e.tags || !inStopArea.has(`${e.type}/${e.id}`)) : stopElements
+        const downloaded = preprocessElements([...stopAreaPlatformElements, ...stopAreaStopPositionElements, ...ownStopElements])
         let elementsEx = downloaded
-        if (routeType === "bus") elementsEx = elementsEx.filter((e) => isBusExplicit(e.tags) || !isAnyRailRelated(e.tags))
+        if (routeType === "bus") elementsEx = elementsEx.filter((e) => isBusElement(e.tags))
         else if (routeType === "tram") elementsEx = elementsEx.filter((e) => isTramElement(e.tags))
 
         // The relation's own stops and platforms are shown whatever the

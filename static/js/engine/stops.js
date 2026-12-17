@@ -209,6 +209,36 @@ export const buildStopCollections = (stops, memberKeys = new Set()) => {
             }
         }
 
+        // The unnamed stops that are left have no name to say what belongs
+        // together, only their distance. Those that are not the relation's
+        // are paired one to one, the nearest first, no farther apart than a
+        // stop's two halves are looked for. The relation's own were matched
+        // above, and get no half that the relation does not list: that would
+        // add it to the relation. What finds no match stands alone, so that
+        // every one of them can be chosen
+        // (https://github.com/watmildon/humPTy-osm/issues/20).
+        if (nameGroups.has("")) {
+            const unnamed = nameGroups.get("").sort((a, b) => compareStrings(typedId(a), typedId(b)))
+            nameGroups.delete("")
+            const others = unnamed.filter((s) => !memberKeys.has(typedId(s)))
+            const stopPositions = others.filter((s) => s.public_transport === STOP_POSITION)
+            const candidates = []
+            for (const platform of others.filter((s) => s.public_transport === PLATFORM))
+                for (const stop of stopPositions) {
+                    const distance = haversineDistance(platform.latLng, stop.latLng)
+                    if (distance <= BUS_COLLECTION_SEARCH_AREA) candidates.push([distance, platform, stop])
+                }
+            candidates.sort((a, b) => a[0] - b[0]) // stable: equal distances stay in the order of the ids
+
+            const taken = new Set()
+            for (const [, platform, stop] of candidates) {
+                if (taken.has(platform) || taken.has(stop)) continue
+                taken.add(platform).add(stop)
+                collections.push({ platform, stop })
+            }
+            for (const s of unnamed) if (!taken.has(s)) collections.push(s.public_transport === PLATFORM ? { platform: s, stop: null } : { platform: null, stop: s })
+        }
+
         // for each named group, pick best platform and best stop
         for (const group of nameGroups.values()) {
             // sorted for deterministic results

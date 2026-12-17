@@ -1,8 +1,9 @@
 // The relation's own stops and platforms (https://github.com/watmildon/humPTy-osm/issues/19).
 //
-// The map download only finds stops that are named and fit the route's kind
-// (bus or tram), in the downloaded area. The relation may have others: an
-// unnamed platform, a tram stop on a bus route, one far away. Those are read
+// The map download only finds stops that fit the route's kind (bus or tram;
+// for a tram route, only those with a name or a number), in the downloaded
+// area. The relation may have others: a bus stop without a public_transport
+// tag, a tram stop on a bus route, one far away. Those are read
 // from the OpenStreetMap API, whatever their name, kind or place, so that they
 // are shown and can be kept, changed or removed like any other stop. What is
 // read here is the same for both download sources.
