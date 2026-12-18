@@ -82,8 +82,19 @@ const wordsInOrder = (name, other) => {
     return true
 }
 
-// Whether the words of one name are all in another, in any order.
-const hasWords = (name, other) => isSubset(wordsOf(name), new Set(wordsOf(other)))
+// Whether the words of one name are all in another, in any order, as often.
+const hasWords = (name, other) => {
+    const left = wordsOf(other)
+    for (const word of wordsOf(name)) {
+        const at = left.indexOf(word)
+        if (at < 0) return false
+        left.splice(at, 1)
+    }
+    return true
+}
+
+// Whether another name has the words of a name in another order.
+const reordered = (name, other) => hasWords(name, other) && !wordsInOrder(name, other)
 
 // For each primary element, the element that goes with it (or null).
 const assign = (primary, elements, allowElementReuse) => {
@@ -163,9 +174,8 @@ export const buildStopCollections = (stops, memberKeys = new Set()) => {
             const expandData = keys.map((key) => {
                 const matches = extract(key, keys, { scorer: tokenRatio, scoreCutoff: 89, limit: null })
                 const total = matches.slice(0, 5).reduce((sum, t) => sum + t[1], 0)
-                const inOrder = new Set(matches.filter(([other]) => wordsInOrder(key, other)).map(([other]) => other))
                 // stable: otherwise as extract orders them
-                matches.sort((a, b) => b[1] - a[1] || inOrder.has(b[0]) - inOrder.has(a[0]))
+                matches.sort((a, b) => b[1] - a[1] || reordered(key, a[0]) - reordered(key, b[0]))
                 return [key, matches.slice(0, 5), total]
             })
             // highest total score first, then the shortest name
@@ -194,11 +204,10 @@ export const buildStopCollections = (stops, memberKeys = new Set()) => {
                 // order, it does not expand into one with its words in
                 // another order. Other matches, such as a name spelt a
                 // little differently, are as before.
-                const reordered = (targetKey) => hasWords(expandKey, targetKey) && !wordsInOrder(expandKey, targetKey)
                 const inOrderToo = matches.some(([targetKey]) => canExpandInto(targetKey) && wordsInOrder(expandKey, targetKey))
 
                 for (const [targetKey] of matches) {
-                    if (!canExpandInto(targetKey) || (inOrderToo && reordered(targetKey))) continue
+                    if (!canExpandInto(targetKey) || (inOrderToo && reordered(expandKey, targetKey))) continue
                     nameGroups.get(targetKey).push(...expandGroup)
                     expanded = true
                 }

@@ -164,3 +164,19 @@ test("the order of the words still does not matter where no name has them in the
     ]
     assert.deepEqual(pairsOf(buildStopCollections(stops)), ["node/1+node/2"])
 })
+
+test("a stop position goes with the platform of its own name, not with a station-wide one", () => {
+    // modelled on Annecy Gare routière (platform 495067457, stop position 5650325908)
+    const stop = (id, tags, east, north) => stopFromData({ type: "node", id, lat: 45.9015 + north / 111_320, lon: 6.1197 + east / 77_550, tags })
+    const name = "Annecy Gare routière"
+    const stops = [stop(300, { ...STOP("Gare Routière"), ref: "gare routière" }, 50, 20)]
+    for (let bay = 1; bay <= 12; bay++) {
+        const ref = bay === 5 ? { ref: "Gare Routière d'Annecy - T72" } : {}
+        stops.push(
+            stop(100 + bay, { ...PLATFORM, name, local_ref: `${bay}` }, 90 - 8 * bay, 8),
+            stop(200 + bay, { ...POSITION, name, local_ref: `${bay}`, ...ref }, 90 - 8 * bay, 0),
+        )
+    }
+    const pairs = pairsOf(buildStopCollections(stops))
+    assert.ok(pairs.includes("node/105+node/205"), pairs.join(" "))
+})
